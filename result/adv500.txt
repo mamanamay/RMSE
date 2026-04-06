@@ -1,0 +1,616 @@
+Microsoft Windows [Version 10.0.26100.7840]
+(c) Microsoft Corporation. All rights reserved.
+
+D:\Project rmse\Code>python gsga.py --csv IoT-23.csv --csv2 Bot-IoT.csv --label2 attack --dataset-name IoT-23 --dataset2-name Bot-IoT --paper-tables --adv-samples 500
+
+╔══════════════════════════════════════════════════════════════╗
+║    Adversarial IoT IDS — Gray-box Hardening Pipeline v2      ║
+║    LightGBM + Isolation Forest + GSGA Hybrid Attack          ║
+╚══════════════════════════════════════════════════════════════╝
+
+
+══════════════════════════════════════════════════════════════
+  BLOCK 1-2 — LOAD CSV & DATA PREPROCESSING
+══════════════════════════════════════════════════════════════
+  [LOAD] อ่านไฟล์สำเร็จ: IoT-23.csv  shape=(6046623, 21)
+  [LOAD] Columns: ['ts', 'uid', 'id.orig_h', 'id.orig_p', 'id.resp_h', 'id.resp_p', 'proto', 'service', 'duration', 'orig_bytes', 'resp_bytes', 'conn_state', 'local_orig', 'local_resp', 'missed_bytes', 'history', 'orig_pkts', 'orig_ip_bytes', 'resp_pkts', 'resp_ip_bytes', 'label']
+  [PREPROC] Drop Zeek metadata columns: ['ts', 'uid', 'id.orig_h', 'id.resp_h', 'local_orig', 'local_resp', 'history']
+  [PREPROC] Features ที่ใช้ (13): ['id.orig_p', 'id.resp_p', 'proto', 'service', 'duration', 'orig_bytes', 'resp_bytes', 'conn_state', 'missed_bytes', 'orig_pkts', 'orig_ip_bytes', 'resp_pkts', 'resp_ip_bytes']
+  [PREPROC] Label encode: ['PartOfAHorizontalPortScan', 'Okiru', 'DDoS', 'C&C-HeartBeat', 'Benign', 'C&C-Torii', 'C&C', 'C&C-FileDownload'] -> 0=Benign, 1=Attack
+  [PREPROC] Label distribution: Benign=688812  Attack=5357811
+  [PREPROC] Fill NaN: ไม่พบ NaN ✓
+  [PREPROC] Clip outliers (1st–99th percentile) ✓
+  [PREPROC] MinMaxScaler normalization [0,1] ✓
+  [PREPROC] Zero-variance features (ตัดออก): ['proto', 'service', 'orig_bytes', 'resp_bytes', 'missed_bytes', 'resp_pkts', 'resp_ip_bytes']
+
+══════════════════════════════════════════════════════════════
+  BLOCK 2b — DL FEATURE SELECTION (Attention Autoencoder)
+══════════════════════════════════════════════════════════════
+  [DL-FS] Training Attention Autoencoder  input=6 → bottleneck=4  samples=50000  epochs=80
+  [DL-FS] Epoch  20/80  loss=0.004737  best=0.004737
+  [DL-FS] Epoch  40/80  loss=0.002734  best=0.002734
+  [DL-FS] Epoch  60/80  loss=0.002122  best=0.002122
+  [DL-FS] Epoch  80/80  loss=0.001929  best=0.001929
+  [DL-FS] Training complete  (13.84s)  best_loss=0.001929
+
+──────────────────────────────────────────────────────────────
+  DL FEATURE IMPORTANCE (Attention + Reconstruction Score)
+──────────────────────────────────────────────────────────────
+  duration                   20.3% ✓  [██████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░]
+  orig_ip_bytes              20.3% ✓  [██████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░]
+  orig_pkts                  19.1% ✓  [█████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░]
+  conn_state                 15.3% ✓  [███████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░]
+  id.orig_p                  12.5% ✓  [██████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░]
+  id.resp_p                  12.4%    [██████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░]
+
+  [DL-FS] Selected top-5 features: ['duration', 'orig_ip_bytes', 'orig_pkts', 'conn_state', 'id.orig_p']
+  [DL-FS] Dropped : ['id.resp_p']
+  [PREPROC] DL Feature Selection ✓  final features (5): ['duration', 'orig_ip_bytes', 'orig_pkts', 'conn_state', 'id.orig_p']
+  [PREPROC] Feature sanity check ✓  final shape: (6046623, 5)  NaN=0  Inf=0
+  [SPLIT] Train=4232636  Test=1813987  (Attack_train=3750468  Attack_test=1607343)
+
+══════════════════════════════════════════════════════════════
+  BLOCK 3 — PRIMARY DETECTION MODEL (LightGBM)
+══════════════════════════════════════════════════════════════
+  [LGBM] Training complete  (119.53s)  n_estimators=300  max_depth=8  learning_rate=0.05
+  [RF] Baseline Test  F1=0.9970  AUC=0.9989
+
+══════════════════════════════════════════════════════════════
+  BLOCK 5 — AUXILIARY ANOMALY MODEL (Isolation Forest)
+══════════════════════════════════════════════════════════════
+  [IF] Training complete  (45.92s)  n_estimators=150  contamination=0.1
+
+══════════════════════════════════════════════════════════════
+  BLOCK 6 — HYBRID FUSION MODULE
+══════════════════════════════════════════════════════════════
+  [FUSION] Training LightGBM Oracle for confidence routing...
+  [FUSION] LightGBM Oracle training complete  (52.51s)
+  [LOOP] Adversarial evaluation on 200 samples (subset of 1813987 test samples)
+
+══════════════════════════════════════════════════════════════
+  BLOCK 7 — DECISION LOOP (Iterative Adversarial Hardening)
+══════════════════════════════════════════════════════════════
+  [DRIFT] Drift detected: False  ratio=0.0%  features=0
+
+  ┌─ Iteration 1/3 ──────────────────────────────────────
+  [LOOP] decision feedback / prediction score  mean_anomaly=-0.4716
+  [FAST-EXIT] 35/200 samples skipped (confident benign ≥ 97%)
+  [THREAT] Generating GSGA Hybrid adversarial samples (GSGO → GA pipeline)...
+  [GSGA] Round 1: GSGO global search...
+  [GSGA] GSGO done  (5.59s)  → top-10 solutions/sample ส่งให้ GA
+  [GSGA] Round 2: GA local refinement (seeded from GSGO top-k)...
+  [GSGA] GA done  (10.14s)
+  [GSGA] Per-sample selection: GSGO won=82  GA won=83
+  [GSGA] GSGA Ensemble L2=0.16007  (GSGO=0.16580  GA=0.16645)  ΔAnomaly=0.1443
+  [GSGA] Total GSGA runtime: 15.73s
+  [GSGA] ┌─ GSGO │ L2=0.16580  runtime=5.59s
+  [GSGA] ├─ GA   │ L2=0.16645  runtime=10.14s
+  [GSGA] └─ GSGA │ L2=0.16007  ASR=1.0000  GSGO_won=82  GA_won=83  total=15.73s
+  [GSGA] ASR=1.0000  FNR=1.0000  evaded=165/165  ΔAnomaly=0.1443
+  [FUSION] Confidence routing: 1 borderline samples → LightGBM Oracle
+  [FUSION] Hybrid detection rate on GSGA adv samples = 0.0121
+  [STOP] Reason: anomaly score -0.4716 exceeded threshold
+
+══════════════════════════════════════════════════════════════
+  MODEL COMPARISON BENCHMARK (4 Variants)
+══════════════════════════════════════════════════════════════
+  [BENCH] Generating GSGA adversarial samples for benchmark (200 samples)...
+  [GSGA] Round 1: GSGO global search...
+  [GSGA] GSGO done  (6.67s)  → top-10 solutions/sample ส่งให้ GA
+  [GSGA] Round 2: GA local refinement (seeded from GSGO top-k)...
+  [GSGA] GA done  (12.13s)
+  [GSGA] Per-sample selection: GSGO won=121  GA won=79
+  [GSGA] GSGA Ensemble L2=0.16890  (GSGO=0.17215  GA=0.17575)  ΔAnomaly=0.1382
+  [GSGA] Total GSGA runtime: 18.80s
+  [BENCH] Adversarial generation done (18.86s)
+  [BENCH] Evaluating: [1] LightGBM Only ...
+  [BENCH] Evaluating: [2] Hybrid (LightGBM + IF) ...
+  [FUSION] Confidence routing: 37525 borderline samples → LightGBM Oracle
+  [FUSION] Confidence routing: 3 borderline samples → LightGBM Oracle
+  [BENCH] Evaluating: [3] Hybrid + Online Retrain ...
+  [BENCH]   IF retrained with 4232836 samples (train + adv)
+  [FUSION] Confidence routing: 37525 borderline samples → LightGBM Oracle
+  [FUSION] Confidence routing: 3 borderline samples → LightGBM Oracle
+  [BENCH] Evaluating: [4] Full (LightGBM + IF + GSGA) ...
+  [FUSION] Confidence routing: 37525 borderline samples → LightGBM Oracle
+
+══════════════════════════════════════════════════════════════
+  COMPARISON TABLE — ASR / Decision Rate / AUC / F1
+══════════════════════════════════════════════════════════════
+
+──────────────────────────────────────────────────────────────────────────────────────────
+  Model                            ASR↓        DecisionRate        AUC↑            F1↑
+──────────────────────────────────────────────────────────────────────────────────────────
+                              (lower=robust)     (recall)       (best=1.0)      (best=1.0)
+──────────────────────────────────────────────────────────────────────────────────────────
+  1. LightGBM Only               1.0000          0.8849          0.9989 ★        0.9970 ★
+  2. Hybrid (LGBM+IF)            0.9780 ★        0.8643          0.9974          0.9875
+  3. Hybrid+OnlineRetrain        0.9780 ★        0.8643          0.9974          0.9875
+  4. Full (LGBM+IF+GSGA)         1.0000          0.8643          0.9974          0.9875
+──────────────────────────────────────────────────────────────────────────────────────────
+  ★ = Best value for that metric
+  ASR↓  : Attack Success Rate — ยิ่งต่ำยิ่งดี (model แกร่ง)
+  DecRate: สัดส่วน samples ที่ถูก classify เป็น Attack จาก test set
+  AUC↑  : Area Under ROC Curve — ยิ่งสูงยิ่งดี
+  F1↑   : F1-Score — ยิ่งสูงยิ่งดี
+──────────────────────────────────────────────────────────────────────────────────────────
+
+  IMPROVEMENT vs Baseline (LightGBM Only):
+    Hybrid (LGBM+IF)            : ASR:▲+0.0220 | AUC:▼-0.0015 | F1:▼-0.0095
+    Hybrid+OnlineRetrain        : ASR:▲+0.0220 | AUC:▼-0.0015 | F1:▼-0.0095
+    Full (LGBM+IF+GSGA)         : ASR:─+-0.0000 | AUC:▼-0.0015 | F1:▼-0.0095
+
+
+══════════════════════════════════════════════════════════════
+  BLOCK 8 — FINAL OUTPUT (attack / not attack)
+══════════════════════════════════════════════════════════════
+  [FUSION] Confidence routing: 37525 borderline samples → LightGBM Oracle
+  [OUTPUT] Total samples: 1813987
+  [OUTPUT]   → ATTACK detected : 1567826
+  [OUTPUT]   → BENIGN          : 246161
+
+──────────────────────────────────────────────────────────────
+  EVALUATION METRICS (vs ground truth)
+──────────────────────────────────────────────────────────────
+              precision    recall  f1-score   support
+
+      Benign       0.84      1.00      0.91    206644
+      Attack       1.00      0.98      0.99   1607343
+
+    accuracy                           0.98   1813987
+   macro avg       0.92      0.99      0.95   1813987
+weighted avg       0.98      0.98      0.98   1813987
+
+  Confusion Matrix:
+           Pred:Benign  Pred:Attack
+  True:Benign    206490          154
+  True:Attack     39671       1567672
+
+  AUC-ROC : 0.9974
+  F1-Score: 0.9875
+  FPR     : 0.0007
+  FNR     : 0.0247
+
+──────────────────────────────────────────────────────────────
+  TOP 10 FEATURE IMPORTANCE (LightGBM)
+──────────────────────────────────────────────────────────────
+  id.orig_p                  49.0%  [████████████████████████░░░░░░░░░░░░░░░░░░░░░░░░░░]
+  duration                   19.9%  [█████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░]
+  orig_ip_bytes              17.2%  [████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░]
+  conn_state                  9.6%  [████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░]
+  orig_pkts                   4.3%  [██░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░]
+
+──────────────────────────────────────────────────────────────
+  SHAP FEATURE IMPORTANCE (explainability)
+──────────────────────────────────────────────────────────────
+  orig_ip_bytes              33.9%  [████████████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░]
+  orig_pkts                  33.7%  [████████████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░]
+  id.orig_p                  18.0%  [█████████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░]
+  duration                   11.7%  [█████░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░]
+  conn_state                  2.6%  [█░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░]
+
+══════════════════════════════════════════════════════════════
+  STEP 10 — PAPER TABLES GENERATOR
+══════════════════════════════════════════════════════════════
+  [TABLES] Loading dataset 2: Bot-IoT.csv  label='attack'
+
+══════════════════════════════════════════════════════════════
+  BLOCK 1-2 — LOAD CSV & DATA PREPROCESSING
+══════════════════════════════════════════════════════════════
+  [LOAD] อ่านไฟล์สำเร็จ: Bot-IoT.csv  shape=(1927101, 46)
+  [LOAD] Columns: ['pkSeqID', 'stime', 'flgs', 'flgs_number', 'proto', 'proto_number', 'saddr', 'sport', 'daddr', 'dport', 'pkts', 'bytes', 'state', 'state_number', 'ltime', 'seq', 'dur', 'mean', 'stddev', 'sum', 'min', 'max', 'spkts', 'dpkts', 'sbytes', 'dbytes', 'rate', 'srate', 'drate', 'TnBPSrcIP', 'TnBPDstIP', 'TnP_PSrcIP', 'TnP_PDstIP', 'TnP_PerProto', 'TnP_Per_Dport', 'AR_P_Proto_P_SrcIP', 'AR_P_Proto_P_DstIP', 'N_IN_Conn_P_DstIP', 'N_IN_Conn_P_SrcIP', 'AR_P_Proto_P_Sport', 'AR_P_Proto_P_Dport', 'Pkts_P_State_P_Protocol_P_DestIP', 'Pkts_P_State_P_Protocol_P_SrcIP', 'attack', 'category', 'subcategory']
+  [PREPROC] ทิ้ง non-numeric columns: ['flgs', 'saddr', 'daddr', 'state', 'category', 'subcategory']
+  [PREPROC] Features ที่ใช้ (39): ['pkSeqID', 'stime', 'flgs_number', 'proto', 'proto_number', 'sport', 'dport', 'pkts', 'bytes', 'state_number', 'ltime', 'seq', 'dur', 'mean', 'stddev', 'sum', 'min', 'max', 'spkts', 'dpkts', 'sbytes', 'dbytes', 'rate', 'srate', 'drate', 'TnBPSrcIP', 'TnBPDstIP', 'TnP_PSrcIP', 'TnP_PDstIP', 'TnP_PerProto', 'TnP_Per_Dport', 'AR_P_Proto_P_SrcIP', 'AR_P_Proto_P_DstIP', 'N_IN_Conn_P_DstIP', 'N_IN_Conn_P_SrcIP', 'AR_P_Proto_P_Sport', 'AR_P_Proto_P_Dport', 'Pkts_P_State_P_Protocol_P_DestIP', 'Pkts_P_State_P_Protocol_P_SrcIP']
+  [PREPROC] Label encode: [1, 0] -> 0=Benign, 1=Attack
+  [PREPROC] Label distribution: Benign=477  Attack=1926624
+  [PREPROC] Fill NaN: 32 cells → filled  (remaining=0) ✓
+  [PREPROC] Clip outliers (1st–99th percentile) ✓
+  [PREPROC] MinMaxScaler normalization [0,1] ✓
+  [PREPROC] Zero-variance features (ตัดออก): ['dport', 'N_IN_Conn_P_DstIP']
+
+══════════════════════════════════════════════════════════════
+  BLOCK 2b — DL FEATURE SELECTION (Attention Autoencoder)
+══════════════════════════════════════════════════════════════
+  [DL-FS] Training Attention Autoencoder  input=37 → bottleneck=4  samples=50000  epochs=80
+  [DL-FS] Epoch  20/80  loss=0.007685  best=0.007685
+  [DL-FS] Epoch  40/80  loss=0.006310  best=0.006310
+  [DL-FS] Epoch  60/80  loss=0.005863  best=0.005863
+  [DL-FS] Epoch  80/80  loss=0.005634  best=0.005634
+  [DL-FS] Training complete  (32.29s)  best_loss=0.005634
+
+──────────────────────────────────────────────────────────────
+  DL FEATURE IMPORTANCE (Attention + Reconstruction Score)
+──────────────────────────────────────────────────────────────
+  proto_number                7.6% ✓  [███░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░]
+  proto                       7.3% ✓  [███░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░]
+  ltime                       6.5% ✓  [███░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░]
+  stime                       6.0% ✓  [███░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░]
+  AR_P_Proto_P_Sport          4.8% ✓  [██░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░]
+  rate                        4.7%    [██░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░]
+  AR_P_Proto_P_DstIP          4.4%    [██░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░]
+  AR_P_Proto_P_Dport          4.3%    [██░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░]
+  srate                       3.1%    [█░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░]
+  AR_P_Proto_P_SrcIP          3.0%    [█░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░]
+  TnP_PSrcIP                  2.9%    [█░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░]
+  dbytes                      2.9%    [█░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░]
+  drate                       2.8%    [█░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░]
+  flgs_number                 2.8%    [█░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░]
+  dpkts                       2.7%    [█░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░]
+  TnBPSrcIP                   2.2%    [█░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░]
+  spkts                       2.1%    [█░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░]
+  max                         2.0%    [█░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░]
+  mean                        2.0%    [░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░]
+  TnP_Per_Dport               1.9%    [░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░]
+  TnP_PerProto                1.9%    [░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░]
+  sum                         1.8%    [░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░]
+  Pkts_P_State_P_Protocol_P_SrcIP   1.7%    [░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░]
+  dur                         1.7%    [░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░]
+  TnP_PDstIP                  1.7%    [░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░]
+  state_number                1.7%    [░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░]
+  pkts                        1.6%    [░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░]
+  min                         1.5%    [░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░]
+  bytes                       1.4%    [░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░]
+  N_IN_Conn_P_SrcIP           1.4%    [░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░]
+  Pkts_P_State_P_Protocol_P_DestIP   1.4%    [░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░]
+  TnBPDstIP                   1.3%    [░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░]
+  sbytes                      1.3%    [░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░]
+  stddev                      1.1%    [░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░]
+  sport                       1.1%    [░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░]
+  pkSeqID                     0.9%    [░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░]
+  seq                         0.8%    [░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░░]
+
+  [DL-FS] Selected top-5 features: ['proto_number', 'proto', 'ltime', 'stime', 'AR_P_Proto_P_Sport']
+  [DL-FS] Dropped : ['pkSeqID', 'flgs_number', 'sport', 'pkts', 'bytes', 'state_number', 'seq', 'dur', 'mean', 'stddev', 'sum', 'min', 'max', 'spkts', 'dpkts', 'sbytes', 'dbytes', 'rate', 'srate', 'drate', 'TnBPSrcIP', 'TnBPDstIP', 'TnP_PSrcIP', 'TnP_PDstIP', 'TnP_PerProto', 'TnP_Per_Dport', 'AR_P_Proto_P_SrcIP', 'AR_P_Proto_P_DstIP', 'N_IN_Conn_P_SrcIP', 'AR_P_Proto_P_Dport', 'Pkts_P_State_P_Protocol_P_DestIP', 'Pkts_P_State_P_Protocol_P_SrcIP']
+  [PREPROC] DL Feature Selection ✓  final features (5): ['proto_number', 'proto', 'ltime', 'stime', 'AR_P_Proto_P_Sport']
+  [PREPROC] Feature sanity check ✓  final shape: (1927101, 5)  NaN=0  Inf=0
+  [SPLIT] Train=1348970  Test=578131  (Attack_train=1348636  Attack_test=577988)
+  [TABLES] Training models for Bot-IoT...
+
+══════════════════════════════════════════════════════════════
+  BLOCK 3 — PRIMARY DETECTION MODEL (LightGBM)
+══════════════════════════════════════════════════════════════
+  [LGBM] Training complete  (11.11s)  n_estimators=300  max_depth=8  learning_rate=0.05
+
+══════════════════════════════════════════════════════════════
+  BLOCK 5 — AUXILIARY ANOMALY MODEL (Isolation Forest)
+══════════════════════════════════════════════════════════════
+  [IF] Training complete  (14.34s)  n_estimators=150  contamination=0.1
+
+══════════════════════════════════════════════════════════════
+  BLOCK 6 — HYBRID FUSION MODULE
+══════════════════════════════════════════════════════════════
+  [FUSION] Training LightGBM Oracle for confidence routing...
+  [FUSION] LightGBM Oracle training complete  (7.68s)
+  [TABLES] Dataset 2 ready: Bot-IoT — 1927101 samples
+
+══════════════════════════════════════════════════════════════
+  PAPER TABLES GENERATOR — START
+══════════════════════════════════════════════════════════════
+  Dataset: IoT-23   n_adv=500   ε=0.08
+  Tables ที่จะรัน: [1, 2, 3, 4, 5, 6, 7, 8]
+
+
+══════════════════════════════════════════════════════════════
+  TABLE 1 — Dataset Statistics
+══════════════════════════════════════════════════════════════
+  ────────────────────────────────────────────────────────────────────────────────────
+  Dataset         Total     Benign    Attack    Features    Imb.Ratio     Attack%
+  ────────────────────────────────────────────────────────────────────────────────────
+  IoT-23          6046623   688812    5357811   5           7.8:1         88.6%
+  Bot-IoT         1927101   477       1926624   5           4039.0:1      100.0%
+  ────────────────────────────────────────────────────────────────────────────────────
+  → ใส่ตารางนี้ใน §3 Experimental Setup
+
+
+══════════════════════════════════════════════════════════════
+  TABLE 2 — Baseline Detection Performance [IoT-23]
+══════════════════════════════════════════════════════════════
+  ──────────────────────────────────────────────────────────────────────
+  Metric                  Value       Note
+  ──────────────────────────────────────────────────────────────────────
+  F1-Score                0.9970      standard metric
+  ROC-AUC                 0.9989
+  PR-AUC                  0.9999      ★ ดีกว่า ROC เมื่อ imbalanced
+  Balanced Accuracy       0.9888      ★ ใช้เมื่อ imbalanced
+  MCC                     0.9734      ★ ใช้เมื่อ imbalanced
+  TPR (Recall)            0.9963
+  FPR                     0.0186
+  Precision               0.9976
+  TP/TN/FP/FN             1601420/202792/3852/5923
+  ──────────────────────────────────────────────────────────────────────
+
+  Confusion Matrix [IoT-23]:
+             Pred:Benign  Pred:Attack
+  True:Benign     202792       3852
+  True:Attack       5923    1601420
+
+  → ใส่ตารางนี้ใน §4 Results (clean baseline)
+
+
+══════════════════════════════════════════════════════════════
+  TABLE 3 — Attack Comparison [IoT-23]
+══════════════════════════════════════════════════════════════
+  n_adv=500  ε=0.08
+
+  [GSGO-only] running attack on 500 samples... done (18.6s)
+  [GA-only] running attack on 500 samples... done (24.4s)
+  [DE] running attack on 500 samples... done (308.4s)
+  [CMA-ES] running attack on 500 samples... done (57.8s)
+  [GSGA (ours)] running attack on 500 samples...   [GSGA] Round 1: GSGO global search...
+  [GSGA] GSGO done  (20.94s)  → top-10 solutions/sample ส่งให้ GA
+  [GSGA] Round 2: GA local refinement (seeded from GSGO top-k)...
+  [GSGA] GA done  (41.36s)
+  [GSGA] Per-sample selection: GSGO won=269  GA won=231
+  [GSGA] GSGA Ensemble L2=0.17129  (GSGO=0.17534  GA=0.17821)  ΔAnomaly=0.1388
+  [GSGA] Total GSGA runtime: 62.30s
+done (62.4s)
+  ────────────────────────────────────────────────────────────────────────────────────────
+  Method              ASR↑        RobustAcc     MeanL2        IF_Det      t/sample(s)
+  ────────────────────────────────────────────────────────────────────────────────────────
+  GSGO-only           1.0 ★       0.0000        0.17039       0.3000      0.03713
+  GA-only             1.0 ★       0.0000        0.10679       0.2400      0.04873
+  DE                  1.0 ★       0.0000        0.08026       0.1560      0.61677
+  CMA-ES              0.995       0.0050        0.07098       0.1680      0.11562
+  GSGA (ours) ←       1.0 ★       0.0000        0.17129       0.2460      0.12483
+  ────────────────────────────────────────────────────────────────────────────────────────
+  ★ = Highest ASR   ← = งานเรา (GSGA)
+  ASR↑: ยิ่งสูง = attack ทรงพลังกว่า   RobustAcc = 1 − ASR
+  → ใส่ตารางนี้ใน §4.2 Attack Performance Comparison
+
+
+══════════════════════════════════════════════════════════════
+  TABLE 4 — ε Sweep / Worst-case Analysis [IoT-23]
+══════════════════════════════════════════════════════════════
+  sweep ε = (0.02, 0.05, 0.08, 0.12, 0.2)
+
+  ε=0.02 ...   [GSGA] Round 1: GSGO global search...
+  [GSGA] GSGO done  (20.34s)  → top-10 solutions/sample ส่งให้ GA
+  [GSGA] Round 2: GA local refinement (seeded from GSGO top-k)...
+  [GSGA] GA done  (39.91s)
+  [GSGA] Per-sample selection: GSGO won=263  GA won=237
+  [GSGA] GSGA Ensemble L2=0.04444  (GSGO=0.04478  GA=0.04651)  ΔAnomaly=0.1192
+  [GSGA] Total GSGA runtime: 60.26s
+ASR=0.9800  RobustAcc=0.0200
+  ε=0.05 ...   [GSGA] Round 1: GSGO global search...
+  [GSGA] GSGO done  (20.24s)  → top-10 solutions/sample ส่งให้ GA
+  [GSGA] Round 2: GA local refinement (seeded from GSGO top-k)...
+  [GSGA] GA done  (39.97s)
+  [GSGA] Per-sample selection: GSGO won=283  GA won=217
+  [GSGA] GSGA Ensemble L2=0.10961  (GSGO=0.11245  GA=0.11422)  ΔAnomaly=0.1328
+  [GSGA] Total GSGA runtime: 60.20s
+  [FUSION] Confidence routing: 1 borderline samples → LightGBM Oracle
+ASR=0.9975  RobustAcc=0.0025
+  ε=0.08 ...   [GSGA] Round 1: GSGO global search...
+  [GSGA] GSGO done  (20.07s)  → top-10 solutions/sample ส่งให้ GA
+  [GSGA] Round 2: GA local refinement (seeded from GSGO top-k)...
+  [GSGA] GA done  (40.81s)
+  [GSGA] Per-sample selection: GSGO won=270  GA won=230
+  [GSGA] GSGA Ensemble L2=0.17503  (GSGO=0.17857  GA=0.18204)  ΔAnomaly=0.1405
+  [GSGA] Total GSGA runtime: 60.88s
+ASR=1.0000  RobustAcc=0.0000
+  ε=0.12 ...   [GSGA] Round 1: GSGO global search...
+  [GSGA] GSGO done  (19.81s)  → top-10 solutions/sample ส่งให้ GA
+  [GSGA] Round 2: GA local refinement (seeded from GSGO top-k)...
+  [GSGA] GA done  (44.29s)
+  [GSGA] Per-sample selection: GSGO won=275  GA won=225
+  [GSGA] GSGA Ensemble L2=0.23154  (GSGO=0.23605  GA=0.24167)  ΔAnomaly=0.1410
+  [GSGA] Total GSGA runtime: 64.10s
+ASR=1.0000  RobustAcc=0.0000
+  ε=0.20 ...   [GSGA] Round 1: GSGO global search...
+  [GSGA] GSGO done  (21.95s)  → top-10 solutions/sample ส่งให้ GA
+  [GSGA] Round 2: GA local refinement (seeded from GSGO top-k)...
+  [GSGA] GA done  (40.80s)
+  [GSGA] Per-sample selection: GSGO won=278  GA won=222
+  [GSGA] GSGA Ensemble L2=0.31843  (GSGO=0.32889  GA=0.33643)  ΔAnomaly=0.1423
+  [GSGA] Total GSGA runtime: 62.75s
+ASR=1.0000  RobustAcc=0.0000
+  ──────────────────────────────────────────────────────────────────────────────────────────
+  ε         ASR         RobustAcc     MeanL2        IF_Det      HybridDet     Runtime(s)
+  ──────────────────────────────────────────────────────────────────────────────────────────
+  0.02      0.9800      0.0200        0.04444       0.1460      0.0200        60.38
+  0.05      0.9975      0.0025        0.10961       0.1940      0.0160        60.31
+  0.08      1.0000      0.0000        0.17503       0.2620      0.0120        60.98
+  0.12      1.0000      0.0000        0.23154       0.2960      0.0020        64.22
+  0.20      1.0000      0.0000        0.31843       0.3760      0.0000        62.97
+  ──────────────────────────────────────────────────────────────────────────────────────────
+
+  ASR vs ε (ASCII visualization):
+  ────────────────────────────────────────────────────────
+  ε=0.02 │███████████████████████████████████████ │ 0.9800
+  ε=0.05 │███████████████████████████████████████ │ 0.9975
+  ε=0.08 │███████████████████████████████████████ │ 1.0000
+  ε=0.12 │███████████████████████████████████████ │ 1.0000
+  ε=0.20 │███████████████████████████████████████ │ 1.0000
+  ────────────────────────────────────────────────────────
+
+  Worst-case: ε=0.08 → ASR=1.0000  RobustAcc=0.0000
+  → ใส่ตารางนี้ใน §4.3 Worst-case ε Analysis
+
+
+══════════════════════════════════════════════════════════════
+  TABLE 5 — Feature Ablation Study [IoT-23]
+══════════════════════════════════════════════════════════════
+  ทดสอบ k = [5]  (total features = 5)
+
+  k=all(5)      F1=0.9970  AUC=0.9989  BalAcc=0.9888  MCC=0.9734  ASR=1.0000  RobAcc=0.0000
+
+  ────────────────────────────────────────────────────────────────────────────────
+  #Features       F1        AUC       BalAcc      MCC       ASR↓      RobAcc↑
+  ────────────────────────────────────────────────────────────────────────────────
+  all(5)          0.9970    0.9989    0.9888      0.9734    1.0000    0.0000
+  ────────────────────────────────────────────────────────────────────────────────
+  F1 สูงสุด: k=5  |  RobAcc สูงสุด: k=5
+  → ใส่ตารางนี้ใน §4.4 Feature Ablation Study
+
+
+══════════════════════════════════════════════════════════════
+  TABLE 2 — Baseline Detection Performance [Bot-IoT]
+══════════════════════════════════════════════════════════════
+  ──────────────────────────────────────────────────────────────────────
+  Metric                  Value       Note
+  ──────────────────────────────────────────────────────────────────────
+  F1-Score                1.0000      standard metric
+  ROC-AUC                 1.0000
+  PR-AUC                  1.0000      ★ ดีกว่า ROC เมื่อ imbalanced
+  Balanced Accuracy       1.0000      ★ ใช้เมื่อ imbalanced
+  MCC                     1.0000      ★ ใช้เมื่อ imbalanced
+  TPR (Recall)            1.0000
+  FPR                     0.0000
+  Precision               1.0000
+  TP/TN/FP/FN             577988/143/0/0
+  ──────────────────────────────────────────────────────────────────────
+
+  Confusion Matrix [Bot-IoT]:
+             Pred:Benign  Pred:Attack
+  True:Benign        143          0
+  True:Attack          0     577988
+
+  → ใส่ตารางนี้ใน §4 Results (clean baseline)
+
+
+══════════════════════════════════════════════════════════════
+  TABLE 3 — Attack Comparison [Bot-IoT]
+══════════════════════════════════════════════════════════════
+  n_adv=500  ε=0.08
+
+  [GSGO-only] running attack on 500 samples... done (14.1s)
+  [GA-only] running attack on 500 samples... done (22.3s)
+  [DE] running attack on 500 samples... done (293.7s)
+  [CMA-ES] running attack on 500 samples... done (47.0s)
+  [GSGA (ours)] running attack on 500 samples...   [GSGA] Round 1: GSGO global search...
+  [GSGA] GSGO done  (13.60s)  → top-10 solutions/sample ส่งให้ GA
+  [GSGA] Round 2: GA local refinement (seeded from GSGO top-k)...
+  [GSGA] GA done  (34.57s)
+  [GSGA] Per-sample selection: GSGO won=370  GA won=130
+  [GSGA] GSGA Ensemble L2=0.02767  (GSGO=0.02978  GA=0.04376)  ΔAnomaly=0.0352
+  [GSGA] Total GSGA runtime: 48.17s
+done (48.3s)
+  ────────────────────────────────────────────────────────────────────────────────────────
+  Method              ASR↑        RobustAcc     MeanL2        IF_Det      t/sample(s)
+  ────────────────────────────────────────────────────────────────────────────────────────
+  GSGO-only           0.49 ★      0.5100        0.03003       0.4940      0.02819
+  GA-only             0.49 ★      0.5100        0.07694       0.8940      0.04466
+  DE                  0.49 ★      0.5100        0.06895       0.8480      0.58734
+  CMA-ES              0.49 ★      0.5100        0.02194       0.4160      0.09394
+  GSGA (ours) ←       0.49 ★      0.5100        0.02767       0.4840      0.09652
+  ────────────────────────────────────────────────────────────────────────────────────────
+  ★ = Highest ASR   ← = งานเรา (GSGA)
+  ASR↑: ยิ่งสูง = attack ทรงพลังกว่า   RobustAcc = 1 − ASR
+  → ใส่ตารางนี้ใน §4.2 Attack Performance Comparison
+
+
+══════════════════════════════════════════════════════════════
+  TABLE 6 — Cross-Dataset Comparison
+══════════════════════════════════════════════════════════════
+  ────────────────────────────────────────────────────────────────────
+  Metric              IoT-23        Bot-IoT       Δ(IoT-23−Bot-IoT)
+  ────────────────────────────────────────────────────────────────────
+  Clean F1            0.9970        1.0000        -0.0030
+  ROC-AUC             0.9989        1.0000        -0.0011
+  PR-AUC              0.9999        1.0000        -0.0001
+  Balanced Acc        0.9888        1.0000        -0.0112
+  MCC                 0.9734        1.0000        -0.0266
+  ASR (GSGA)          1.0000        0.4900        +0.5100
+  Robust Acc          0.0000        0.5100        -0.5100
+  Mean L2             0.1713        0.0277        +0.1436
+  IF Det Rate         0.2460        0.4840        -0.2380
+  ────────────────────────────────────────────────────────────────────
+  Δ > 0: IoT-23 สูงกว่า   Δ < 0: Bot-IoT สูงกว่า
+  → ใส่ตารางนี้ใน §4.5 Cross-Dataset Robustness Analysis
+
+
+══════════════════════════════════════════════════════════════
+  TABLE 7 — Runtime Analysis
+══════════════════════════════════════════════════════════════
+  ────────────────────────────────────────────────────────────────────────────────────────────────────
+  Method              IoT-23 t/s      IoT-23 Total    Bot-IoT t/s     Bot-IoT Total   Scalability
+  ────────────────────────────────────────────────────────────────────────────────────────────────────
+  GSGO-only           0.03713         18.56           0.02819         14.09           ★★☆ Medium
+  GA-only             0.04873         24.36           0.04466         22.33           ★★☆ Medium
+  DE                  0.61677         308.39          0.58734         293.67          ☆☆☆ V.Slow
+  CMA-ES              0.11562         57.81           0.09394         46.97           ★☆☆ Slow
+  GSGA (ours) ←       0.12483         62.42           0.09652         48.26           ★☆☆ Slow
+  ────────────────────────────────────────────────────────────────────────────────────────────────────
+  ← = งานเรา (GSGA)   t/s = เวลาต่อ sample (วินาที)
+  → ใส่ตารางนี้ใน §4.6 Computational Cost Analysis
+
+
+══════════════════════════════════════════════════════════════
+  TABLE 8 — Statistical Significance (Wilcoxon signed-rank test)
+══════════════════════════════════════════════════════════════
+  Hypothesis: GSGA ลด detection score ได้มากกว่า baseline (one-sided)
+
+  ────────────────────────────────────────────────────────────────────────────────
+  Dataset       Comparison              W-stat      p-value       Significant
+  ────────────────────────────────────────────────────────────────────────────────
+  IoT-23        GSGA vs GSGO-only       31172.50    0.0029        ✓ p<0.05
+  IoT-23        GSGA vs GA-only         58442.50    <0.0001       ✓ p<0.05
+  IoT-23        GSGA vs DE              51437.50    <0.0001       ✓ p<0.05
+  IoT-23        GSGA vs CMA-ES          73284.50    <0.0001       ✓ p<0.05
+  Bot-IoT       GSGA vs GSGO-only       28.00       0.6822        ✗ p≥0.05
+  Bot-IoT       GSGA vs GA-only         17.00       1.0000        ✗ p≥0.05
+  Bot-IoT       GSGA vs DE              20.00       1.0000        ✗ p≥0.05
+  Bot-IoT       GSGA vs CMA-ES          3.00        0.9101        ✗ p≥0.05
+  ────────────────────────────────────────────────────────────────────────────────
+  ✓ = GSGA significantly better than baseline (p < 0.05)
+  ผล: 4/8 comparisons significant
+  → ใส่ตารางนี้ใน §4.7 Statistical Analysis
+
+
+══════════════════════════════════════════════════════════════
+  PAPER TABLES GENERATOR — DONE
+══════════════════════════════════════════════════════════════
+  ✓ Tables สำเร็จ: ['T1', 'T2', 'T3', 'T4', 'T5', 'T8']
+  ✓ Dataset: IoT-23
+  ✓ Cross-dataset: Bot-IoT
+
+
+══════════════════════════════════════════════════════════════
+  SUMMARY
+══════════════════════════════════════════════════════════════
+
+  Pipeline: ────────────────────────────────────────────────
+  CSV file         : IoT-23.csv
+  Total samples    : 6046623  (train=4232636, test=1813987)
+  Features         : 5
+  Hardening rounds : 1
+  Total runtime    : 2040.40s
+
+  Results: ─────────────────────────────────────────────────
+  AUC-ROC          : 0.9974
+  F1-Score         : 0.9875
+  Attack detected  : 1567826
+  Benign           : 246161
+  TP=1567672  TN=206490  FP=154  FN=39671
+
+  New Ideas v2: ────────────────────────────────────────────
+  ✓ Primary Model       : LightGBM (แทน RF)
+  ✓ Oracle              : LightGBM (แทน sklearn GBM)
+  ✓ GSGA Hybrid Attack  : GSGO→GA pipeline (ไม่แข่งกัน)
+  ✓ Per-sample selection: เลือกดีที่สุดจาก GSGO vs GA ต่อตัว
+  ✓ Replay Buffer ทั้งหมด: GSGO+GA pool (600 samples)
+  ✓ IF score normalize  : scale fix ก่อน fusion
+  ✓ ลบ Unnamed:0        : data leakage fix
+  ✓ Adaptive ε          : perturbation budget per sample
+  ✓ Early-Exit          : 97% confidence threshold
+  ✓ Feature Drift       : KS-test, p<0.05
+  ✓ DL Feature Selection: Attention Autoencoder  top-k=5
+  ✓ SHAP Importance     : explainability
+
+  Model Comparison (ASR↓ / DecRate / AUC↑ / F1↑): ──────────
+  1. LightGBM Only                ASR=1.0000  DecRate=0.8849  AUC=0.9989  F1=0.9970
+  2. Hybrid (LGBM+IF)             ASR=0.9780  DecRate=0.8643  AUC=0.9974  F1=0.9875
+  3. Hybrid+OnlineRetrain         ASR=0.9780  DecRate=0.8643  AUC=0.9974  F1=0.9875
+  4. Full (LGBM+IF+GSGA)          ASR=1.0000  DecRate=0.8643  AUC=0.9974  F1=0.9875
+
+  GSGA Hardening Loop: ─────────────────────────────────────
+  Round 1: algorithm=GSGA  ASR=1.0000  HybridDetRate=0.0121  anomaly=-0.4716
+         GSGO_L2=0.16580  GA_L2=0.16645  GSGA_L2=0.16007
+         GSGO_won=82  GA_won=83  Runtime=15.73s
+
+══════════════════════════════════════════════════════════════
+  Pipeline complete in 2040.40s
+══════════════════════════════════════════════════════════════
+
+
+D:\Project rmse\Code>
